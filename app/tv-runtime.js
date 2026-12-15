@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const VDR_SUITE_BUILD_IDENTITY = Object.freeze({"version":"0.1.0","slice":"S8.3","build":"efa280faa569","label":"Samsung v0.1.0 · S8.3 · befa280faa569"});
+  const VDR_SUITE_BUILD_IDENTITY = Object.freeze({"version":"0.1.0","slice":"S8.3","build":"870556358ac1","label":"Samsung v0.1.0 · S8.3 · b870556358ac1"});
 
   // BEGIN app/src/navigation/remote.js
   // Normalize Samsung Tizen remote events exactly once for the client.
@@ -2659,20 +2659,58 @@
   }
   function createStreamdevLivePlayer(environment) {
     var api=environment&&environment.webapis&&environment.webapis.avplay;
-    var generation=0,active=false,busy=false,opened=false,paused=false;
+    var generation=0,active=false,busy=false,opened=false;
+    var startedAt=null,prepareMs=null,playMs=null,firstClockMs=null;
+    var bufferAt=null,bufferMs=null,clockSample=null;
+    function now() {
+      var perf=environment&&environment.performance;
+      try {
+        if(perf&&typeof perf.now==="function"){
+          var value=perf.now();
+          if(typeof value==="number"&&isFinite(value))return value;
+        }
+      }catch(_){}
+      return Date.now();
+    }
+    function elapsed(since) {
+      if(since===null)return null;
+      var duration=now()-since;
+      return isFinite(duration)&&duration>=0&&duration<=3600000?Math.round(duration):null;
+    }
+    function timing() {
+      return {prepareMs:prepareMs,playMs:playMs,firstClockMs:firstClockMs,bufferMs:bufferMs};
+    }
+    function errorDetail(stage,error) {
+      var allowed=["NotSupportedError","InvalidValuesError","InvalidAccessError",
+        "InvalidStateError","UnknownError","TypeMismatchError",
+        "PLAYER_ERROR_NONE","PLAYER_ERROR_INVALID_PARAMETER","PLAYER_ERROR_NO_SUCH_FILE",
+        "PLAYER_ERROR_INVALID_OPERATION","PLAYER_ERROR_SEEK_FAILED",
+        "PLAYER_ERROR_INVALID_STATE","PLAYER_ERROR_NOT_SUPPORTED_FILE",
+        "PLAYER_ERROR_INVALID_URI","PLAYER_ERROR_CONNECTION_FAILED",
+        "PLAYER_ERROR_GENEREIC","PLAYER_ERROR_GENERIC"];
+      var raw=error&&typeof error==="object"?error.name:error;
+      var code=error&&typeof error==="object"?error.code:raw;
+      var detail={stage:stage,timing:timing()};
+      if(typeof raw==="string"&&allowed.indexOf(raw)>=0)detail.code=raw;
+      else if(typeof code==="number"&&isFinite(code)&&Math.floor(code)===code&&code>=0&&code<=999999)
+        detail.code=String(code);
+      return detail;
+    }
     function available() {
       return !!(api&&typeof api.open==="function"&&
         typeof api.prepareAsync==="function"&&typeof api.play==="function"&&
         typeof api.stop==="function"&&typeof api.close==="function");
     }
     function stop() {
-      generation++;active=false;busy=false;paused=false;
+      generation++;active=false;busy=false;
+      var result={stop:"not-open",close:"not-open",timing:timing()};
       // NEVER close a player that was never opened by this adapter.
       // The Recording adapter shares the singleton native AVPlay instance.
-      if (!opened) return;
+      if (!opened) return result;
       opened=false;
-      try{api.stop();}catch(_){}
-      try{api.close();}catch(_){}
+      try{api.stop();result.stop="ok";}catch(_){result.stop="failed";}
+      try{api.close();result.close="ok";}catch(_){result.close="failed";}
+      return result;
     }
     function start(base,channelId,onState) {
       var url=streamdevChannelUrl(base,channelId);
@@ -2683,6 +2721,8 @@
       if(busy||active)return false;
       busy=true;
       var token=++generation;
+      startedAt=now();prepareMs=null;playMs=null;firstClockMs=null;
+      bufferAt=null;bufferMs=null;clockSample=null;
       try {
         api.open(url);
         opened=true;
@@ -2692,34 +2732,66 @@
           try{api.setDisplayMethod("PLAYER_DISPLAY_MODE_LETTER_BOX");}catch(_){}
         if(typeof api.setListener==="function")
           api.setListener({
-            onbufferingstart:function(){if(token===generation)onState("buffering");},
-            onbufferingcomplete:function(){if(token===generation)onState("ready");},
+            onbufferingstart:function(){
+              if(token!==generation)return;
+              if(bufferAt===null)bufferAt=now();
+              onState("buffering",timing());
+            },
+            onbufferingcomplete:function(){
+              if(token!==generation)return;
+              bufferMs=elapsed(bufferAt);bufferAt=null;
+              onState("ready",timing());
+            },
+            oncurrentplaytime:function(ms){
+              if(token!==generation||!active||typeof ms!=="number"||
+                 !isFinite(ms)||ms<0||ms>4294967295||Math.floor(ms)!==ms)return;
+              var previous=clockSample;clockSample=ms;
+              // Clock progress is transport-local evidence, not decoded
+              // picture/audio or server first-byte timing. Emit once per run.
+              if(firstClockMs===null&&previous!==null&&ms>previous){
+                firstClockMs=elapsed(startedAt);
+                if(firstClockMs!==null)onState("progress",timing());
+              }
+            },
             onstreamcompleted:function(){
               if(token!==generation)return;
               // A continuous TS stream ending means provider/connection EOF.
-              stop();onState("ended");
+              var cleanup=stop();onState("ended",{timing:cleanup.timing,cleanup:cleanup.close});
             },
-            onerror:function(){
+            onerror:function(error){
               if(token!==generation)return;
-              stop();onState("error",{stage:"stream"});
+              var detail=errorDetail("stream",error);
+              detail.cleanup=stop().close;onState("error",detail);
             }
           });
+        // Publish before prepareAsync: a synchronous success/error callback
+        // must not be overwritten by a stale "preparing" message.
+        if(token!==generation)return false;
+        onState("preparing",timing());
+        if(token!==generation)return false;
         api.prepareAsync(function(){
-          if(token!==generation)return;
+          if(token!==generation||!busy)return;
+          prepareMs=elapsed(startedAt);
           try {
-            api.play();busy=false;active=true;paused=false;
-            onState("playing");
-          } catch(_) {
-            stop();onState("error",{stage:"play"});
+            api.play();
+            if(token!==generation)return;
+            playMs=elapsed(startedAt);busy=false;active=true;
+            onState("playing",timing());
+          } catch(error) {
+            if(token!==generation)return;
+            var detail=errorDetail("play",error);
+            detail.cleanup=stop().close;onState("error",detail);
           }
-        },function(){
-          if(token!==generation)return;
-          stop();onState("error",{stage:"prepare"});
+        },function(error){
+          if(token!==generation||!busy)return;
+          var detail=errorDetail("prepare",error);
+          detail.cleanup=stop().close;onState("error",detail);
         });
-        onState("preparing");
-        return true;
-      } catch(_) {
-        stop();onState("error",{stage:"open"});
+        return token===generation;
+      } catch(error) {
+        if(token!==generation)return false;
+        var detail=errorDetail("open",error);
+        detail.cleanup=stop().close;onState("error",detail);
         return false;
       }
     }
@@ -2730,7 +2802,7 @@
       return "live_no_pause";
     }
     return {available:available,start:start,stop:stop,pauseOrResume:pauseOrResume,
-      isBusy:function(){return busy;},isActive:function(){return active;}};
+      inspectTiming:timing,isBusy:function(){return busy;},isActive:function(){return active;}};
   }
   // END app/src/platform/streamdev-live.js
 
@@ -4513,16 +4585,27 @@
       streamdevMessage("Streamdev-Adresse gespeichert · Sender wählen und direkt starten.");
       setFocus("live-streamdev-save");
     }
+    function streamdevTimingText(detail) {
+      var parts=[];
+      if(detail&&typeof detail.prepareMs==="number")parts.push("Prepare "+detail.prepareMs+" ms");
+      if(detail&&typeof detail.playMs==="number")parts.push("Play "+detail.playMs+" ms");
+      if(detail&&typeof detail.firstClockMs==="number")parts.push("Uhrfortschritt "+detail.firstClockMs+" ms");
+      if(detail&&typeof detail.bufferMs==="number")parts.push("Puffer "+detail.bufferMs+" ms");
+      return parts.join(" · ");
+    }
     function stopStreamdevLive(reason) {
       ++streamdevRun;
-      streamdevPlayer.stop();
+      var cleanup=streamdevPlayer.stop();
       streamdevActive=false;
       if(livePlayerSurface)livePlayerSurface.hidden=true;
       if(document.documentElement)document.documentElement.classList.remove("streamdev-live-active");
       if(liveHtml5Video)liveHtml5Video.hidden=false;
-      if(reason==="user" && currentView==="live")
-        liveStatus("ready","Streamdev Live-TV beendet",
-          "AVPlay gestoppt, TCP-Stream geschlossen. Nächsten Sender wählen.");
+      if(reason==="user" && currentView==="live") {
+        var measured=streamdevTimingText(cleanup.timing);
+        liveStatus(cleanup.close==="failed"?"error":"ready","Streamdev Live-TV beendet",
+          (cleanup.close==="failed"?"AVPlay close fehlgeschlagen.":"AVPlay close lokal beendet. Serverfreigabe separat prüfen.")+
+          (measured?" · "+measured:""));
+      }
     }
     function startStreamdevLive(){
       if(livePlaybackSession||livePlayBusy||liveTeardownBusy||
@@ -4552,10 +4635,19 @@
         function(state,detail){
           if(token!==streamdevRun||currentView!=="live")return;
           if(state==="playing"){
+            var measured=streamdevTimingText(detail);
             liveStatus("ready","AVPlay Live-TV gestartet",
-              "AVPlay PLAYING gemeldet · Bild und Ton am Fernseher überprüfen.");
+              "AVPlay play aufgerufen · Bild und Ton am Fernseher überprüfen."+(measured?" · "+measured:""));
             if(livePlayerHint)livePlayerHint.textContent=
-              "AVPlay PLAYING · Bild/Ton prüfen · STOP/ZURÜCK beendet";
+              "AVPlay PLAYING angefordert"+(measured?" · "+measured:"")+" · Bild/Ton prüfen · STOP/ZURÜCK beendet";
+          } else if(state==="progress"){
+            var progress=streamdevTimingText(detail);
+            if(livePlayerHint)livePlayerHint.textContent=
+              "AVPlay Uhr läuft · "+progress+" · Bild/Ton prüfen · STOP/ZURÜCK beendet";
+            streamdevMessage(progress);
+          } else if(state==="ready"){
+            if(livePlayerHint)livePlayerHint.textContent=
+              "Streamdev · Puffer bereit · "+streamdevTimingText(detail)+" · STOP/ZURÜCK beendet";
           } else if(state==="buffering"||state==="preparing"){
             if(livePlayerHint)livePlayerHint.textContent=
               "Streamdev · "+(state==="buffering"?"puffert":"bereitet vor")+
@@ -4568,6 +4660,8 @@
                 "Der direkte VDR-Stream ist abgebrochen. Streamdev-Tuner/Netzwerk prüfen.":
                 "AVPlay konnte den MPEG-TS nicht starten oder dekodieren ("+
                 (detail&&detail.stage||"Stream")+
+                (detail&&detail.code?" · "+detail.code:"")+
+                (detail&&detail.cleanup==="failed"?" · AVPlay close fehlgeschlagen":"")+
                 "). TV-Decoder, Streamdev-Port und VDR-Sender prüfen.");
           }
         });

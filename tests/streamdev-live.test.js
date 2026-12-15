@@ -30,7 +30,9 @@ function fixture(){
     close(){calls.push(["close"]);},
     setStreamingProperty(...args){calls.push(["cookie",...args]);}
   };
-  return {api,calls,player:createStreamdevLivePlayer({webapis:{avplay:api}})};
+  let clock=0;
+  return {api,calls,tick(ms){clock+=ms;},
+    player:createStreamdevLivePlayer({webapis:{avplay:api},performance:{now:()=>clock}})};
 }
 test("S8.3 native AVPlay starts direct MPEG-TS without HTML5, cookies, or MediaSession",()=>{
   const h=fixture(),events=[];
@@ -81,4 +83,48 @@ test("S8.3 absent native player refuses to claim playback",()=>{
   assert.equal(player.start("http://192.168.0.2:3000","S19.2E-1-10-20",
     state=>{value=state;}),false);
   assert.equal(value,"unsupported");
+});
+
+test("VAAPI.7.1 direct AVPlay records prepare, play and first advancing clock without extra requests",()=>{
+  const h=fixture(),events=[];
+  assert.equal(h.player.start("http://vdr.local:3000","S19.2E-1-10-20",
+    (state,detail)=>events.push({state,detail})),true);
+  h.tick(50);h.api.listener.onbufferingstart();
+  h.tick(100);h.api.listener.onbufferingcomplete();
+  h.tick(20);h.api.ok();
+  h.tick(40);h.api.listener.oncurrentplaytime(0);
+  h.tick(10);h.api.listener.oncurrentplaytime(0);
+  h.tick(30);h.api.listener.oncurrentplaytime(20);
+  h.tick(30);h.api.listener.oncurrentplaytime(30);
+  assert.deepEqual(h.player.inspectTiming(),{prepareMs:170,playMs:170,firstClockMs:250,bufferMs:100});
+  assert.equal(events.filter(x=>x.state==="progress").length,1);
+  const old=h.api.listener;
+  const cleanup=h.player.stop();
+  assert.equal(cleanup.close,"ok");
+  assert.equal(cleanup.timing.firstClockMs,250);
+  h.player.start("http://vdr.local:3000","S19.2E-1-10-21",()=>{});
+  old.oncurrentplaytime(99999);old.onerror(42);
+  assert.equal(h.player.inspectTiming().firstClockMs,null);
+  assert.equal(h.player.isBusy(),true);
+});
+test("VAAPI.7.1 synchronous prepare success cannot be overwritten by preparing or replayed",()=>{
+  const h=fixture(),events=[];
+  h.api.prepareAsync=function(ok){this.ok=ok;ok();};
+  assert.equal(h.player.start("http://vdr.local:3000","S19.2E-1-10-20",s=>events.push(s)),true);
+  h.api.ok();
+  assert.deepEqual(events,["preparing","playing"]);
+  assert.equal(h.calls.filter(x=>x[0]==="play").length,1);
+});
+test("VAAPI.7.1 direct errors expose only allowlisted codes and do not claim close on exception",()=>{
+  const h=fixture(),events=[];
+  h.player.start("http://vdr.local:3000","S19.2E-1-10-20",(s,d)=>events.push({s,d}));
+  h.api.close=function(){throw Error("private host");};
+  h.api.fail({name:"InvalidAccessError",message:"private URL"});
+  const last=events[events.length-1];
+  assert.equal(last.s,"error");
+  assert.equal(last.d.stage,"prepare");
+  assert.equal(last.d.code,"InvalidAccessError");
+  assert.equal(last.d.cleanup,"failed");
+  assert.doesNotMatch(JSON.stringify(last),/private/);
+  assert.equal(h.player.isActive(),false);
 });

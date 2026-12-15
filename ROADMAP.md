@@ -324,3 +324,15 @@ S8.2 (breiteres Browse/Backendwahl) und S8.3 (explizite Home-Medienaktionen) ble
 - Die Live-TV-Aktion ist absichtlich nur **DEV und opt-in** und ändert weder Produktion noch bestehende VDR-Suite-Backend-Route/Autorisierung. Kein Merge in main ohne echten Decoder-/Ton-/STOP-Test auf GU43TU6979UXZG. Das geplante Public-v1-Native-Live-Media-Profil kann später als Alternative geprüft werden.
 
 **Realtest-Gate:** Streamdev-Plugin und Port 3000 auf dem tatsächlichen VDR prüfen, vom TV erreichbar, mindestens einen freien/unverschlüsselten Sender in TV-Liste auswählen, „Live-TV direkt starten“, echtes Bild und Ton, mindestens 2–3 Minuten unterbrechungsfrei, STOP und Start eines zweiten Senders prüfen. Sonst Fehler inkl. AVPlay-Stufe dokumentieren, nicht CI als Hardware-PASS umdeuten. Keine TV-Installation/Pairing-Mutation per Quelländerung.
+
+## VAAPI.7.1 – direkte Samsung-Streamdev-Startdiagnose (15.12.2026)
+
+Basis ist der vorhandene S8.3-Stand b74b753 auf work/s6-tv-api-v1, nicht main.
+Der gemeinsame work/playback-quality-Zweig verändert den bestehenden
+AVPlay-Adapter: prepare/play/erster Uhrfortschritt/Pufferdauer, begrenzte
+Fehlerdiagnose, keine veralteten prepare-Callbacks nach STOP oder bei
+synchronem prepareAsync. STOP unterscheidet lokalen close-Aufruf und
+Serverfreigabe. Kein neuer Player, kein automatischer Fallback, keine
+zusätzlichen Netzwerkanfragen, keine spekulativen Pufferparameter.
+Source-/Runtime-Regressionen ergänzt; Offline-CI und realer Fernseher
+sind getrennte Nachweise. Bestehende PR #33 bleibt unverändert.

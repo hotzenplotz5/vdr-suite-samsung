@@ -1612,16 +1612,27 @@ function boot() {
     streamdevMessage("Streamdev-Adresse gespeichert · Sender wählen und direkt starten.");
     setFocus("live-streamdev-save");
   }
+  function streamdevTimingText(detail) {
+    var parts=[];
+    if(detail&&typeof detail.prepareMs==="number")parts.push("Prepare "+detail.prepareMs+" ms");
+    if(detail&&typeof detail.playMs==="number")parts.push("Play "+detail.playMs+" ms");
+    if(detail&&typeof detail.firstClockMs==="number")parts.push("Uhrfortschritt "+detail.firstClockMs+" ms");
+    if(detail&&typeof detail.bufferMs==="number")parts.push("Puffer "+detail.bufferMs+" ms");
+    return parts.join(" · ");
+  }
   function stopStreamdevLive(reason) {
     ++streamdevRun;
-    streamdevPlayer.stop();
+    var cleanup=streamdevPlayer.stop();
     streamdevActive=false;
     if(livePlayerSurface)livePlayerSurface.hidden=true;
     if(document.documentElement)document.documentElement.classList.remove("streamdev-live-active");
     if(liveHtml5Video)liveHtml5Video.hidden=false;
-    if(reason==="user" && currentView==="live")
-      liveStatus("ready","Streamdev Live-TV beendet",
-        "AVPlay gestoppt, TCP-Stream geschlossen. Nächsten Sender wählen.");
+    if(reason==="user" && currentView==="live") {
+      var measured=streamdevTimingText(cleanup.timing);
+      liveStatus(cleanup.close==="failed"?"error":"ready","Streamdev Live-TV beendet",
+        (cleanup.close==="failed"?"AVPlay close fehlgeschlagen.":"AVPlay close lokal beendet. Serverfreigabe separat prüfen.")+
+        (measured?" · "+measured:""));
+    }
   }
   function startStreamdevLive(){
     if(livePlaybackSession||livePlayBusy||liveTeardownBusy||
@@ -1651,10 +1662,19 @@ function boot() {
       function(state,detail){
         if(token!==streamdevRun||currentView!=="live")return;
         if(state==="playing"){
+          var measured=streamdevTimingText(detail);
           liveStatus("ready","AVPlay Live-TV gestartet",
-            "AVPlay PLAYING gemeldet · Bild und Ton am Fernseher überprüfen.");
+            "AVPlay play aufgerufen · Bild und Ton am Fernseher überprüfen."+(measured?" · "+measured:""));
           if(livePlayerHint)livePlayerHint.textContent=
-            "AVPlay PLAYING · Bild/Ton prüfen · STOP/ZURÜCK beendet";
+            "AVPlay PLAYING angefordert"+(measured?" · "+measured:"")+" · Bild/Ton prüfen · STOP/ZURÜCK beendet";
+        } else if(state==="progress"){
+          var progress=streamdevTimingText(detail);
+          if(livePlayerHint)livePlayerHint.textContent=
+            "AVPlay Uhr läuft · "+progress+" · Bild/Ton prüfen · STOP/ZURÜCK beendet";
+          streamdevMessage(progress);
+        } else if(state==="ready"){
+          if(livePlayerHint)livePlayerHint.textContent=
+            "Streamdev · Puffer bereit · "+streamdevTimingText(detail)+" · STOP/ZURÜCK beendet";
         } else if(state==="buffering"||state==="preparing"){
           if(livePlayerHint)livePlayerHint.textContent=
             "Streamdev · "+(state==="buffering"?"puffert":"bereitet vor")+
@@ -1667,6 +1687,8 @@ function boot() {
               "Der direkte VDR-Stream ist abgebrochen. Streamdev-Tuner/Netzwerk prüfen.":
               "AVPlay konnte den MPEG-TS nicht starten oder dekodieren ("+
               (detail&&detail.stage||"Stream")+
+              (detail&&detail.code?" · "+detail.code:"")+
+              (detail&&detail.cleanup==="failed"?" · AVPlay close fehlgeschlagen":"")+
               "). TV-Decoder, Streamdev-Port und VDR-Sender prüfen.");
         }
       });

@@ -1937,12 +1937,16 @@ test("S8.3 Samsung Live-TV direct Streamdev opens native MPEG-TS; STOP closes AV
   assert.equal(h.calls.length,3,"direct AVPlay does not request Public-v1 MediaSession");
   avplay.ready();
   assert.match(sim.livePlayerHint.textContent,/PLAYING/);
+  avplay.listener.oncurrentplaytime(0);
+  avplay.listener.oncurrentplaytime(20);
+  assert.match(sim.livePlayerHint.textContent,/Uhrfortschritt/);
+  assert.equal(h.calls.length,3,"clock observation does not issue another HTTP request");
   sim.listeners.keydown({keyCode:413,preventDefault(){}});
   assert.equal(sim.livePlayerSurface.hidden,true);
   assert.deepEqual(calls,["play","stop","close"]);
   avplay.listener.onstreamcompleted();
   assert.deepEqual(calls,["play","stop","close"],"late EOF cannot close a new player");
-  assert.match(sim.stateNodes["detail-state-description-live"].textContent,/TCP-Stream geschlossen/);
+  assert.match(sim.stateNodes["detail-state-description-live"].textContent,/Serverfreigabe separat prüfen/);
 });
 test("S8.3 direct Live-TV requires explicitly configured LAN source, not HTML5 fallback",()=>{
   const h=liveTransport(),opened=[],avplay={

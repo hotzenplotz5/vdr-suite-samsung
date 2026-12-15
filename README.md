@@ -192,3 +192,14 @@ Bei sichtbarem Home-Eintritt werden Device, Backend und getrennte Lesedomänen a
 Erster TV-Versuch ohne Browser-Cookie-Umweg: Auf **Live-TV** die lokal erreichbare Streamdev-Serveradresse des VDR eingeben, z. B. `http://192.168.178.20:3000`, mit „Streamdev speichern“ sichern, danach „Sender laden“, Sender per OK auswählen und „Live-TV direkt starten“. Der Stream läuft als roher VDR MPEG-TS `/TS/<VDR-channelId>` in Samsung **AVPlay**, ohne VDR-OSD im Videobild. Back/STOP beendet den AVPlay-Stream und gibt den Decoder wieder frei. TV-Bild/Ton/Haltbarkeit und die Erreichbarkeit des Plugins müssen auf realer Hardware geprüft werden.
 
 Die eingegebene LAN-Adresse liegt nur im lokalen TV-Speicher, nicht im Repository. Damit ist **kein** VDR-Suite-Public-v1-MediaSession-POST verbunden. Der Legacy-HTML5-Test bleibt getrennt. Ein Streamdev-HTTP-Port darf nur im eigenen Heimnetz erreichbar sein, nicht im Internet freigegeben werden. Es werden weder Backend-Einstellungen noch Tizen-Installation oder Kopplung geändert.
+
+## VAAPI.7.1 – direkter AVPlay-Start messbar machen
+
+Die bestehende S8.3-Streamdev-Wiedergabe zeigt jetzt Zeiten vom Start
+bis prepareAsync, play-Aufruf und erstmals beobachtetem Uhrfortschritt.
+Pufferereignisse werden ebenfalls zeitlich erfasst. Kein zusätzlicher
+Player, kein HTTP-Probeabruf, keine veränderte AVPlay-Pufferkonfiguration.
+Die STOP-Anzeige unterscheidet den lokalen close-Aufruf von der noch
+separat zu prüfenden TCP-/Tunerfreigabe. Uhrfortschritt beweist kein
+sichtbares Bild und keinen Ton. Quell-/CI-Kandidat auf work/playback-quality;
+echte Hardwareabnahme offen.

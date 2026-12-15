@@ -704,3 +704,15 @@ Das bisherige Gerät GU43TU6979UXZG / Tizen 5.5 hat mit Browser-HTML5-MediaSessi
 **Abnahmekette:** Streamdev läuft auf demselben VDR, dessen echte Kanal-ID aus Public-v1-/channels stammt; Streamdev HTTP-Endpunkt im Heimnetz erreichbar; App bietet „Streamdev speichern“ und „Live-TV direkt starten“; TV-Buildkennung S8.3 nach echtem isoliertem WITs-Push sichtbar; echtes Bild **und** hörbarer Ton bei unverschlüsseltem Testsender; min. mehrere Minuten stabil; STOP/BACK und erneuter anderer Sender funktioniert, keine hängende AVPlay-Session. Alte HTML5-Aktion nicht als Beweis heranziehen.
 
 **Fallback:** Bei nicht erreichbarem Port oder unbrauchbarer HTTP-TS-Decodierung Fehlerzustand/AVPlay-Stufe aufnehmen; kein stiller Rückfall auf ungeschützte externe URLs, keine automatische Neu-Kopplung oder Install-Fallback. CI gilt für Programmlogik, nicht für den Decoder auf Hardware. AVPlay Native-Singleton bleibt mit Recording-Player geteilt; STOP muss ihn vor einer Aufnahme freigeben.
+
+## VAAPI.7.1 – Startzeiten des direkten AVPlay-Streams (15.12.2026)
+
+Source-Kandidat auf work/playback-quality aus S8.3 b74b753. Am realen
+Samsung mit dem vorhandenen DEV-Watch die neue Buildkennung prüfen.
+Bei den ohnehin geplanten S8.3-Tests die angezeigten Prepare-/Play-/
+Uhrfortschritt-/Pufferzeiten (ms) mit tatsächlich sichtbarem Bild und
+hörbarem Ton vergleichen. Nach STOP/BACK den lokalen close-Status und
+die serverseitige Streamdev-Receiver-Freigabe getrennt beurteilen.
+Ein lokaler close-Aufruf und Uhrfortschritt sind kein Hardware-PASS.
+Keine Puffergrößen geändert, keine Zusatzanfragen, kein Reconnect,
+keine Installation oder Änderung der DEV-Kopplung. CI ausstehend.
